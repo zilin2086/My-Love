@@ -55,6 +55,7 @@ export default defineNuxtConfig({
     public: {
       supabaseUrl: process.env.NUXT_PUBLIC_SUPABASE_URL || '',
       supabaseAnonKey: process.env.NUXT_PUBLIC_SUPABASE_ANON_KEY || '',
+      r2GatewayUrl: process.env.NUXT_PUBLIC_R2_GATEWAY_URL || '',
       zegoAppId: process.env.NUXT_PUBLIC_ZEGO_APP_ID || '1477734707',
       // Let ZEGO SDK 3.7+ discover the current access server from the AppID
       // when no console-provided URL is configured.
