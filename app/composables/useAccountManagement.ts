@@ -55,5 +55,19 @@ async function updateName(name:string){if(!$supabase||demoMode.value){if(profile
 async function uploadAvatar(file:File){if(!$supabase||demoMode.value)return URL.createObjectURL(file);const ext=file.name.split('.').pop()?.toLowerCase()||'jpg';const path=`${profile.value!.id}/avatar-${Date.now()}-${Math.random().toString(36).slice(2,8)}.${ext}`;const{error}=await $supabase.storage.from('avatars').upload(path,file,{contentType:file.type,upsert:false});if(error)throw error;const{error:updateError}=await $supabase.from('profiles').update({avatar_url:path}).eq('id',profile.value!.id);if(updateError)throw updateError;await clearCachedMedia();await loadMembers();return members.value.find(x=>x.id===profile.value!.id)?.avatarUrl||''}
 async function regenerateInvitation(){if(!$supabase||demoMode.value)return'LOVE-7286';const{data,error}=await $supabase.rpc('regenerate_couple_invitation');if(error)throw error;return data as string}
 async function unlinkCouple(){if(!$supabase||demoMode.value)return;const{error}=await $supabase.rpc('leave_couple_space');if(error)throw error}
-async function updateRelationshipStart(value:string){if(!value)throw new Error('请选择在一起的日期');if(value>new Date().toISOString().slice(0,10))throw new Error('在一起的日期不能晚于今天');if(!$supabase||demoMode.value){localStorage.setItem('couple-space-start',value);return}const{error}=await $supabase.from('couples').update({relationship_start:value}).eq('id',profile.value!.coupleId);if(error)throw error}
+async function updateRelationshipStart(value: string, time = '00:00') {
+  if (!value) throw new Error('请选择在一起的日期')
+  if (value > new Date().toISOString().slice(0, 10)) throw new Error('在一起的日期不能晚于今天')
+  const normalizedTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(time) ? time : '00:00'
+  if (!$supabase || demoMode.value) {
+    localStorage.setItem('couple-space-start', value)
+    localStorage.setItem('couple-space-start-time', normalizedTime)
+    return
+  }
+  const { error } = await $supabase
+    .from('couples')
+    .update({ relationship_start: value, relationship_start_time: normalizedTime })
+    .eq('id', profile.value!.coupleId)
+  if (error) throw error
+}
 return{members,accountLoading,loadMembers,subscribeMembers,disconnectMembers,updateName,updateRelationshipStart,uploadAvatar,regenerateInvitation,unlinkCouple}}
