@@ -117,7 +117,7 @@ async function refreshHero(event: Event) {
     <header class="topbar">
       <div>
         <p class="eyebrow">{{ todayLabel }}</p>
-        <h1>晚上好，{{ coupleNames }}</h1>
+        <h1>你们好呀，{{ coupleNames }}</h1>
       </div>
       <div class="topbar-actions">
         <button class="message-button glass-panel notification-trigger" type="button" aria-label="打开通知中心" title="通知中心" @click="navigate('通知中心')">
