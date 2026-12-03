@@ -3,7 +3,7 @@ import { BellRing, CalendarHeart, Camera, Check, Copy, Heart, Info, KeyRound, Li
 import { getNativeOverlayPermission, isNativeAndroid, requestNativeOverlayPermission } from '~/composables/useAndroidCallControls'
 const emit = defineEmits<{ close: []; logout: []; unlinked: []; relationshipUpdated: [] }>()
 const { profile, updatePassword } = useCoupleAuth()
-const { relationshipStart, loadAnniversaries } = useAnniversaries()
+const { relationshipStart, relationshipStartTime, loadAnniversaries } = useAnniversaries()
 const { members, accountLoading, loadMembers, updateName, updateRelationshipStart, uploadAvatar, regenerateInvitation, unlinkCouple } = useAccountManagement()
 const name = ref(profile.value?.displayName || '')
 const startDate = ref(relationshipStart.value)
