@@ -1,11 +1,12 @@
 <script setup lang="ts">
-const props = withDefaults(defineProps<{ start: string; layout?: 'hero' | 'inline' }>(), { layout: 'hero' })
+const props = withDefaults(defineProps<{ start: string; startTime?: string; layout?: 'hero' | 'inline' }>(), { startTime: '00:00', layout: 'hero' })
 const now = ref(Date.now())
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => { now.value = Date.now(); timer = setInterval(() => { now.value = Date.now() }, 1000) })
 onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 const elapsed = computed(() => {
-  const start = new Date(`${props.start}T21:05:00`).getTime()
+const timePart = /^([01]\d|2[0-3]):[0-5]\d$/.test(props.startTime || '') ? props.startTime : '00:00'
+const start = new Date(`${props.start}T${timePart}:00`).getTime()
   let seconds = Math.max(0, Math.floor((now.value - start) / 1000))
   const days = Math.floor(seconds / 86400); seconds %= 86400
   const hours = Math.floor(seconds / 3600); seconds %= 3600
