@@ -24,7 +24,7 @@ const emit = defineEmits<{ timeline: [] }>()
 
 const { profile } = useCoupleAuth()
 const { members } = useAccountManagement()
-const { anniversaries, relationshipStart, nextAnniversary } = useAnniversaries()
+const { anniversaries, relationshipStart, relationshipStartTime, nextAnniversary } = useAnniversaries()
 const { memories } = useMemories()
 const { allPhotos } = useAlbums()
 const { items: togetherItems, toggleItem } = useTogetherList()
@@ -48,9 +48,9 @@ const coupleNames = computed(() =>
 const todayLabel = computed(() =>
   new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }).format(new Date()),
 )
-const relationshipLabel = computed(() =>
-  new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' }).format(new Date(`${relationshipStart.value}T12:00:00`)),
-)
+const relationshipLabel = computed(() => {
+  const dateStr = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' }).format(new Date(`${relationshipStart.value}T12:00:00`))
+  return `${dateStr} ${relationshipStartTime.value || '00:00'}`})
 const nextOccurrence = computed(() => (nextAnniversary.value ? occurrence(nextAnniversary.value) : null))
 
 const latestMemory = computed(() => memories.value[0] || null)
@@ -146,7 +146,7 @@ async function refreshHero(event: Event) {
         <div class="soft-label">
           <Heart :size="14" fill="currentColor" /> 我们在一起
         </div>
-        <LoveDuration id="love-days-title" :start="relationshipStart" />
+        <LoveDuration id="love-days-title" :start="relationshipStart" :start-time="relationshipStartTime" />
         <p>从 {{ relationshipLabel }} 开始，每一天都有了共同的名字。</p>
         <button class="primary-button" type="button" @click="openTimelineComposer">
           <Plus :size="18" /> 记录此刻
