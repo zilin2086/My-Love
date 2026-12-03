@@ -7,12 +7,22 @@ const { relationshipStart, relationshipStartTime, loadAnniversaries } = useAnniv
 const { members, accountLoading, loadMembers, updateName, updateRelationshipStart, uploadAvatar, regenerateInvitation, unlinkCouple } = useAccountManagement()
 const name = ref(profile.value?.displayName || '')
 const startDate = ref(relationshipStart.value)
+const startTime = ref(relationshipStartTime.value)
 const busy = ref(false); const code = ref(''); const copied = ref(false); const error = ref(''); const success = ref(''); const confirmUnlink = ref(false); const passwordOpen = ref(false); const aboutOpen = ref(false); const securityOpen = ref(false); const newPassword = ref(''); const confirmPassword = ref(''); const nativeAndroid = ref(false); const overlayGranted = ref(false)
 const loginIdentity = computed(() => { const email = profile.value?.email || ''; const match = email.match(/^account\.([^@]+)@users\.love-home\.invalid$/); return match ? `账号登录 · ${match[1]}` : email ? `邮箱登录 · ${email}` : '当前登录会话' })
-onMounted(async () => { await Promise.all([loadMembers(), loadAnniversaries()]); startDate.value = relationshipStart.value; nativeAndroid.value = isNativeAndroid(); if (nativeAndroid.value) overlayGranted.value = await getNativeOverlayPermission() })
+onMounted(async () => { await Promise.all([loadMembers(), loadAnniversaries()]); startDate.value = relationshipStart.value; startTime.value = relationshipStartTime.value; nativeAndroid.value = isNativeAndroid(); if (nativeAndroid.value) overlayGranted.value = await getNativeOverlayPermission() })
 async function run(action: () => Promise<void>) { busy.value = true; error.value = ''; success.value = ''; try { await action() } catch (e: any) { error.value = e.message } finally { busy.value = false } }
 async function saveName() { if (name.value.trim()) await run(() => updateName(name.value.trim())) }
-async function saveStart() { await run(async () => { await updateRelationshipStart(startDate.value); await loadAnniversaries(); startDate.value = relationshipStart.value; success.value = '在一起的日期已更新'; emit('relationshipUpdated') }) }
+async function saveStart() {
+  await run(async () => {
+    await updateRelationshipStart(startDate.value, startTime.value)
+    await loadAnniversaries()
+    startDate.value = relationshipStart.value
+    startTime.value = relationshipStartTime.value
+    success.value = '在一起的日期和时间已更新'
+    emit('relationshipUpdated')
+  })
+}
 async function chooseAvatar(event: Event) { const file = (event.target as HTMLInputElement).files?.[0]; if (!file) return; if (file.size > 5 * 1024 * 1024) { error.value = '头像不能超过 5 MB'; return } await run(async () => { await uploadAvatar(file) }) }
 async function makeCode() { await run(async () => { code.value = await regenerateInvitation() }) }
 async function copy() { await navigator.clipboard.writeText(code.value); copied.value = true; setTimeout(() => copied.value = false, 1200) }
@@ -29,7 +39,7 @@ async function openOverlaySettings() { await requestNativeOverlayPermission(); s
     <section class="setting-section"><h3>我的称呼</h3><div class="name-row"><input v-model="name" maxlength="40"><button type="button" :disabled="busy" @click="saveName"><Check :size="16" />保存</button></div></section>
     <section class="setting-section"><h3>账户安全</h3><div class="account-identity"><ShieldCheck :size="19" /><div><strong>{{ loginIdentity }}</strong><span>密码不会在系统中显示，只能修改或重置。</span></div></div><button class="outline-action" type="button" @click="passwordOpen = !passwordOpen"><KeyRound :size="17" />{{ passwordOpen ? '收起密码修改' : '修改登录密码' }}</button><button class="outline-action security-entry" type="button" @click="securityOpen = true"><ShieldCheck :size="17" />打开账户安全中心</button><div v-if="passwordOpen" class="password-form"><label>新密码<input v-model="newPassword" type="password" autocomplete="new-password" placeholder="至少 8 位"></label><label>确认新密码<input v-model="confirmPassword" type="password" autocomplete="new-password" placeholder="再次输入新密码"></label><button type="button" :disabled="busy" @click="savePassword"><LoaderCircle v-if="busy" class="spin" :size="16" /><Check v-else :size="16" />保存新密码</button></div></section>
     <section class="setting-section"><h3>通话权限</h3><div class="call-permission-card"><div><strong><Smartphone :size="16" /> Android 通话服务</strong><span>视频通话会申请摄像头和麦克风；通话期间使用系统前台服务，锁屏后保持连接。</span></div><BellRing :size="18" /></div><button v-if="nativeAndroid" class="outline-action" type="button" @click="openOverlaySettings"><Smartphone :size="17" />{{ overlayGranted ? '系统悬浮窗已开启' : '开启系统悬浮窗权限' }}</button><p v-if="!nativeAndroid" class="permission-note">安装 Android 版本后，这里可以开启来电悬浮窗。网页端使用浏览器通知。</p></section>
-    <section class="setting-section"><h3>在一起的日期</h3><p>修改后，双方首页和纪念日的实时计时会同步更新。</p><div class="date-row"><CalendarHeart :size="19" /><input v-model="startDate" type="date" :max="new Date().toISOString().slice(0, 10)"><button type="button" :disabled="busy" @click="saveStart"><Check :size="16" />更新</button></div></section>
+    <section class="setting-section"><h3>在一起的日期</h3><p>修改后，双方首页和纪念日的实时计时会同步更新。</p><div class="date-row"><CalendarHeart :size="19" /><input v-model="startDate" type="date" :max="new Date().toISOString().slice(0, 10)"><input v-model="startTime" type="time"><button type="button" :disabled="busy" @click="saveStart"><Check :size="16" />更新</button></div></section>
     <section class="setting-section"><h3>邀请伴侣</h3><p>邀请码有效期为 7 天。重新生成不会影响已经绑定的成员。</p><button v-if="!code" class="outline-action" type="button" :disabled="busy" @click="makeCode"><Link2 :size="17" />生成新邀请码</button><button v-else class="invite-code" type="button" @click="copy"><strong>{{ code }}</strong><Copy :size="17" /><span>{{ copied ? '已复制' : '复制' }}</span></button></section>
     <section class="setting-section about-entry"><button class="about-entry-button" type="button" @click="aboutOpen = true"><Info :size="17" /><span><strong>关于 Love小家</strong><small>版本、开发者、隐私与开源信息</small></span><span class="about-chevron">›</span></button></section>
     <p v-if="success" class="panel-success">{{ success }}</p><p v-if="error" class="panel-error">{{ error }}</p>
