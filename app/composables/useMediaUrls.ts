@@ -17,6 +17,46 @@ let persistedCacheLoaded = false
 const mediaObjectUrlCache = new Map<string, string>()
 const pendingMediaCacheRequests = new Map<string, Promise<string>>()
 
+function getR2GatewayUrl() {
+  try {
+    const config = useRuntimeConfig()
+    return String((config.public as Record<string, unknown>)?.r2GatewayUrl || '').replace(/\/$/, '')
+  } catch {
+    return ''
+  }
+}
+
+async function getAccessToken(supabase: SupabaseLike | null | undefined) {
+  try {
+    return String((await supabase?.auth?.getSession())?.data?.session?.access_token || '')
+  } catch {
+    return ''
+  }
+}
+
+async function signR2Urls(gateway: string, token: string, paths: string[], expiresIn: number) {
+  const map = new Map<string, string>()
+  if (!gateway || !token || !paths.length) return map
+  try {
+    const response = await withTimeout(fetch(`${gateway}/sign`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ paths, expiresIn }),
+    }))
+    if (!response || !response.ok) return map
+    const payload = await response.json() as { urls?: Array<{ path?: string; signedUrl?: string }> }
+    for (const item of payload?.urls || []) {
+      if (item.path && item.signedUrl) map.set(item.path, item.signedUrl)
+    }
+  } catch {
+    // Fall back to Supabase Storage when the R2 gateway is unreachable.
+  }
+  return map
+}
+
 function cacheKey(bucket: string, path: string, transform?: MediaTransform) { return `${bucket}:${path}:${JSON.stringify(transform || {})}` }
 function isPreviewPath(path: string) { return /(?:^|\/)(?:thumb|medium)\.(?:avif|webp|jpe?g|png)$/i.test(path) }
 function shouldCacheMedia(path: string, transform?: MediaTransform) { return Boolean(transform) || isPreviewPath(path) }
@@ -145,6 +185,17 @@ export async function createMediaSignedUrl(supabase: SupabaseLike | null | undef
   if (pending) return pending
   const request = (async () => {
     try {
+      const gateway = getR2GatewayUrl()
+      if (gateway && targetBucket !== 'avatars') {
+        const token = await getAccessToken(supabase)
+        const r2Urls = await signR2Urls(gateway, token, [path], expiresIn)
+        const r2Url = r2Urls.get(path)
+        if (r2Url) {
+          cacheUrl(key, r2Url)
+          return materializeMediaUrl(key, r2Url, shouldCacheMedia(path, transform))
+        }
+      }
+
       const response = await withTimeout(supabase.storage.from(targetBucket).createSignedUrl(path, expiresIn, transform ? { transform } : undefined))
       if (response && response.data?.signedUrl) { cacheUrl(key, response.data.signedUrl); return materializeMediaUrl(key, response.data.signedUrl, shouldCacheMedia(path, transform)) }
       // Image transformation can be unavailable for an older bucket or a
@@ -168,6 +219,8 @@ export async function createMediaSignedUrls(supabase: SupabaseLike | null | unde
   const result = new Map<string, string>()
   if (!supabase || !items.length) return result
   loadPersistedCache()
+  const gateway = getR2GatewayUrl()
+  const token = gateway ? await getAccessToken(supabase) : ''
   const groups = new Map<string, Array<{ path: string; transform?: MediaTransform }>>()
   for (const item of items.filter(item => item.path)) {
     const bucket = item.bucket || mediaBucketForPath(item.path)
@@ -179,7 +232,7 @@ export async function createMediaSignedUrls(supabase: SupabaseLike | null | unde
   await Promise.all(Array.from(groups.entries()).map(async ([key, group]) => {
     const bucket = key.split(':', 1)[0]!
     const api = supabase.storage.from(bucket)
-   const uncached: Array<{ path: string; transform?: MediaTransform }> = []
+    const uncached: Array<{ path: string; transform?: MediaTransform }> = []
     const uncachedItems = await Promise.all(group.map(async item => {
       const itemKey = cacheKey(bucket, item.path, item.transform)
       const cachedMedia = await readCachedMedia(itemKey)
@@ -190,17 +243,32 @@ export async function createMediaSignedUrls(supabase: SupabaseLike | null | unde
     }))
     uncached.push(...uncachedItems.filter((item): item is { path: string; transform?: MediaTransform } => Boolean(item)))
     if (!uncached.length) return
+
+    if (gateway && token && bucket !== 'avatars') {
+      const r2Urls = await signR2Urls(gateway, token, uncached.map(item => item.path), expiresIn)
+      await Promise.all(uncached.map(async item => {
+        const r2Url = r2Urls.get(item.path)
+        if (!r2Url) return
+        const itemKey = cacheKey(bucket, item.path, item.transform)
+        cacheUrl(itemKey, r2Url)
+        result.set(`${bucket}:${item.path}`, await materializeMediaUrl(itemKey, r2Url, shouldCacheMedia(item.path, item.transform)))
+      }))
+    }
+
+    const remaining = uncached.filter(item => !result.has(`${bucket}:${item.path}`))
+    if (!remaining.length) return
+
     if (api.createSignedUrls) {
-      const response = await withTimeout(api.createSignedUrls(uncached.map(item => item.path), expiresIn, uncached[0]?.transform ? { transform: uncached[0].transform } : undefined).catch(() => null))
+      const response = await withTimeout(api.createSignedUrls(remaining.map(item => item.path), expiresIn, remaining[0]?.transform ? { transform: remaining[0].transform } : undefined).catch(() => null))
       await Promise.all((response?.data || []).filter(item => item.path && item.signedUrl).map(async item => {
-        const transform = uncached.find(candidate => candidate.path === item.path)?.transform
+        const transform = remaining.find(candidate => candidate.path === item.path)?.transform
         const itemKey = cacheKey(bucket, item.path!, transform)
         cacheUrl(itemKey, item.signedUrl!)
         result.set(`${bucket}:${item.path}`, await materializeMediaUrl(itemKey, item.signedUrl!, shouldCacheMedia(item.path!, transform)))
       }))
     }
-    if (!api.createSignedUrls || responseHasMissing(result, bucket, uncached)) {
-      await Promise.all(uncached.filter(item => !result.has(`${bucket}:${item.path}`)).map(async item => {
+    if (!api.createSignedUrls || responseHasMissing(result, bucket, remaining)) {
+      await Promise.all(remaining.filter(item => !result.has(`${bucket}:${item.path}`)).map(async item => {
         const url = await createMediaSignedUrl(supabase, item.path, bucket, item.transform, expiresIn)
         if (url) result.set(`${bucket}:${item.path}`, url)
       }))
@@ -247,16 +315,40 @@ export async function prepareImageForUpload(file: File, maxSide = 1920, quality 
   }
 }
 
-/** Upload through Supabase Storage's Tus endpoint with automatic chunk retry.
- * Falls back to the regular Storage upload when the project/client does not
- * expose a resumable endpoint (for example an older local Supabase stack).
- */
+async function uploadToR2Gateway(gateway: string, token: string, path: string, file: File, onProgress?: (value: number) => void) {
+  await new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('PUT', `${gateway}/upload?key=${encodeURIComponent(path)}`)
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
+    xhr.upload.onprogress = event => {
+      if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100))
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(100)
+        resolve()
+      } else {
+        reject(new Error(`R2 上传失败 (${xhr.status})`))
+      }
+    }
+    xhr.onerror = () => reject(new Error('R2 网络连接失败'))
+    xhr.send(file)
+  })
+}
+
+/** Upload through Cloudflare R2 gateway when configured, otherwise Supabase Storage's Tus endpoint. */
 export async function uploadMediaResumable(supabase: SupabaseLike | null | undefined, bucket: string, path: string, file: File, onProgress?: (value: number) => void, upsert = false) {
   if (!supabase) throw new Error('Supabase 尚未配置')
+  const gateway = getR2GatewayUrl()
+  const accessToken = await getAccessToken(supabase)
+  if (gateway && accessToken && bucket !== 'avatars' && import.meta.client) {
+    await uploadToR2Gateway(gateway, accessToken, path, file, onProgress)
+    return { error: null }
+  }
+
   const fallback = () => supabase.storage.from(bucket).upload(path, file, { contentType: file.type, upsert })
   const endpoint = supabase.supabaseUrl ? `${String(supabase.supabaseUrl).replace(/\/$/, '')}/storage/v1/upload/resumable` : ''
-  let accessToken = ''
-  try { accessToken = String((await supabase.auth?.getSession())?.data?.session?.access_token || '') } catch { /* Use fallback below. */ }
   if (!endpoint || !accessToken || !import.meta.client || resumableUploadsDisabled) return fallback()
   try {
     const { Upload } = await import('tus-js-client')
