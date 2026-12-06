@@ -110,6 +110,7 @@ export function useCoupleLiveMic() {
   const { $supabase } = useNuxtApp()
   const config = useRuntimeConfig()
   const { profile, demoMode } = useCoupleAuth()
+  const { features } = useCoupleSettings()
 
   function currentRoom() {
     return coupleRoomId(profile.value?.coupleId || 'demo')
@@ -215,7 +216,7 @@ export function useCoupleLiveMic() {
   }
 
   async function beginListening(payload: any) {
-    if (ignoreCurrentLive || liveStatus.value !== 'idle' || listenInFlight) return
+    if (!features.value.liveMic || ignoreCurrentLive || liveStatus.value !== 'idle' || listenInFlight) return
     liveError.value = ''
     liveRemoteName.value = String(payload?.userName || 'TA')
     liveRemoteMuted.value = false
@@ -233,6 +234,7 @@ export function useCoupleLiveMic() {
   }
 
   async function ensureLiveChannel() {
+    if (!features.value.liveMic) throw new Error('请先在设置中开启直接开麦')
     if (demoMode.value || !$supabase || !profile.value?.coupleId) return
     if (channelReady) return channelReady
     intentionallyDisconnected = false
@@ -287,6 +289,7 @@ export function useCoupleLiveMic() {
 
   async function startLive() {
     if (liveStatus.value !== 'idle' || startInFlight) return
+    if (!features.value.liveMic) { liveError.value = '请先在设置中开启直接开麦'; return }
     if (demoMode.value || !$supabase || !profile.value?.coupleId) {
       liveError.value = '开麦需要登录并绑定情侣空间'
       return

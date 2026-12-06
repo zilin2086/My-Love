@@ -56,13 +56,49 @@ async function remove(photo:GalleryPhoto){try{if(confirm('确定删除这张照�
 @media(max-width:650px){.album-header{align-items:flex-start}.album-header h1{font-size:26px}.album-header>div>span{font-size:11px}.album-header>div:last-child{gap:6px}.soft-action,.dark-action{width:43px;padding:0;justify-content:center;font-size:0}.photo-wall{columns:2 130px;column-gap:8px}.photo-wall>button{margin-bottom:8px;border-radius:12px}.photo-wall img{min-height:120px}.photo-wall span{display:none}.modal-overlay{align-items:end;padding:0}.album-modal{max-height:92vh;overflow:auto;padding:22px 18px calc(22px + env(safe-area-inset-bottom));border-radius:24px 24px 0 0}.upload-fields{grid-template-columns:1fr}.upload-previews{grid-template-columns:repeat(4,1fr)}.lightbox{grid-template-columns:45px minmax(0,1fr) 45px}.lightbox figure{padding:55px 0 12px}.lightbox figure>img{max-height:calc(100vh - 145px)}.lightbox-nav{width:38px;height:38px;background:rgba(255,255,255,.07)}}
 </style>
 <style scoped>
-@media(max-width:650px){.modal-overlay{inset:0;padding:max(8px,env(safe-area-inset-top)) 0 max(8px,env(safe-area-inset-bottom));align-items:end}.album-modal.upload-modal{display:flex;width:100%;height:auto;max-height:calc(100dvh - max(8px,env(safe-area-inset-top)) - max(8px,env(safe-area-inset-bottom)));padding:20px 16px 0;overflow-y:auto;border-radius:24px 24px 0 0!important}.upload-modal>footer{position:sticky;z-index:6;bottom:0;width:auto;margin:18px -16px 0;padding:12px 16px max(14px,env(safe-area-inset-bottom));background:#fff8fc}.upload-modal>footer>button{min-height:48px}.upload-modal>footer .confirm{display:flex;min-width:0;flex:1;justify-content:center;white-space:nowrap}}
-</style>
-<style scoped>
-@media(max-width:650px){.upload-modal{display:flex;max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 8px);flex-direction:column;overflow-y:auto}.upload-modal>footer{position:sticky;z-index:5;bottom:0;margin:18px -18px calc(-22px - env(safe-area-inset-bottom));padding:12px 18px calc(12px + env(safe-area-inset-bottom));border-top:1px solid rgba(169,108,193,.14);background:#fff8fc;box-shadow:0 -10px 28px rgba(84,48,96,.09)}.upload-modal>footer .confirm{min-width:0;flex:1;justify-content:center}.upload-previews{max-height:150px;overflow-y:auto}}
-</style>
-<style scoped>
-@media(max-width:650px){.modal-overlay{padding-top:env(safe-area-inset-top)}.album-modal{max-height:calc(100dvh - env(safe-area-inset-top))}.lightbox{height:100dvh;padding-top:env(safe-area-inset-top)}.lightbox-close{top:max(12px,env(safe-area-inset-top))}.lightbox figure{height:calc(100dvh - env(safe-area-inset-top))}.album-header h1{font-size:23px!important}}
+@media (max-width: 650px) {
+  .modal-overlay {
+    inset: 0;
+    padding: max(8px, env(safe-area-inset-top)) 0 max(8px, env(safe-area-inset-bottom));
+    align-items: end;
+  }
+  .album-modal {
+    box-sizing: border-box;
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 22px 18px calc(18px + env(safe-area-inset-bottom));
+    border-radius: 24px 24px 0 0;
+  }
+  .upload-modal {
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+    padding-bottom: 0;
+    touch-action: pan-y;
+  }
+  .upload-modal > :not(footer) { flex: 0 0 auto; }
+  .upload-modal > footer {
+    position: sticky;
+    z-index: 8;
+    bottom: 0;
+    flex: 0 0 auto;
+    margin: 16px -18px 0;
+    padding: 12px 18px max(12px, env(safe-area-inset-bottom));
+    border-top: 1px solid rgba(169,108,193,.14);
+    background: #fff8fc;
+    box-shadow: 0 -10px 28px rgba(84,48,96,.09);
+  }
+  .upload-modal > footer .confirm { min-width: 0; flex: 1; justify-content: center; }
+  .upload-previews { grid-template-columns: repeat(4, minmax(0, 1fr)); max-height: min(20dvh, 150px); overflow-y: auto; }
+  .upload-previews img, .upload-previews video { min-width: 0; }
+  .upload-fields { grid-template-columns: 1fr; }
+  .lightbox { height: 100dvh; padding-top: env(safe-area-inset-top); }
+  .lightbox-close { top: max(12px, env(safe-area-inset-top)); }
+  .lightbox figure { height: calc(100dvh - env(safe-area-inset-top)); }
+  .album-header h1 { font-size: 23px !important; }
+}
 </style>
 <style scoped>
 .gallery-loading-more,.gallery-end{display:flex;align-items:center;justify-content:center;gap:7px;padding:18px;color:#927e96;font-size:10px}.gallery-end{color:#aa9bab}
@@ -83,4 +119,3 @@ async function remove(photo:GalleryPhoto){try{if(confirm('确定删除这张照�
 .media-switch button:hover{background:rgba(239,222,247,.72);color:#704680}.media-switch button:active{transform:scale(.97)}.media-switch button.active{background:linear-gradient(135deg,#ead2fb,#ffdbe9);color:#713a99;box-shadow:0 5px 13px rgba(146,79,159,.12)}.media-switch small{font-size:9px;opacity:.7}
 @media(max-width:650px){.media-switch{display:flex;width:100%;margin-bottom:12px}.media-switch button{flex:1;justify-content:center;min-height:38px;padding:0 8px}.media-switch small{font-size:8px}}
 </style>
-

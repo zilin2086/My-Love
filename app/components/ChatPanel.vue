@@ -9,6 +9,7 @@ import { useMotionSettings } from '~/composables/useMotionSettings'
 const props = withDefaults(defineProps<{ mode?: 'drawer' | 'page' }>(), { mode: 'drawer' })
 const emit = defineEmits<{ close: [] }>()
 const { profile } = useCoupleAuth()
+const { features, load: loadCoupleSettings } = useCoupleSettings()
 const { $supabase } = useNuxtApp()
 const { members, subscribeMembers } = useAccountManagement()
 const { messages, messagesLoading, messagesLoadingMore, messagesHasMore, loadMessages, loadOlderMessages, subscribe, send, recall, markRead, disconnect } = useMessages()
@@ -62,7 +63,7 @@ function mapLink(location: LocationData | null){return location ? `https://www.o
 async function scrollLatest(smooth = false) { await nextTick(); scrollArea.value?.scrollTo({ top: scrollArea.value.scrollHeight, behavior: smooth ? 'smooth' : 'auto' }) }
 async function loadOlderAtTop() { if (!scrollArea.value || messagesLoadingMore.value || !messagesHasMore.value) return; const beforeHeight = scrollArea.value.scrollHeight; const beforeTop = scrollArea.value.scrollTop; await loadOlderMessages(); await nextTick(); if (scrollArea.value) scrollArea.value.scrollTop = scrollArea.value.scrollHeight - beforeHeight + beforeTop }
 function handleMessageScroll(event: Event) { const area = event.currentTarget as HTMLElement; if (area.scrollTop < 70) void loadOlderAtTop() }
-async function init() { await subscribeMembers(); await loadMessages(); await subscribe(); await ensureChannel().catch(() => undefined); await ensureLiveChannel().catch(() => undefined); await markRead(); await scrollLatest(); if (import.meta.client) window.setTimeout(() => messages.value.filter(message => message.mediaType === 'video').slice(-4).forEach(message => void prepareVideoPreview(message)), 450) }
+async function init() { await loadCoupleSettings().catch(() => undefined); await subscribeMembers(); await loadMessages(); await subscribe(); if (features.value.audioCall || features.value.videoCall) await ensureChannel().catch(() => undefined); if (features.value.liveMic) await ensureLiveChannel().catch(() => undefined); await markRead(); await scrollLatest(); if (import.meta.client) window.setTimeout(() => messages.value.filter(message => message.mediaType === 'video').slice(-4).forEach(message => void prepareVideoPreview(message)), 450) }
 onMounted(init)
 function openMedia(type: 'image' | 'video', src: string) { mediaViewer.value = { type, src }; document.body.style.overflow = 'hidden' }
 function prefetchVideoMessage(message: typeof messages.value[number]) {
@@ -189,7 +190,8 @@ async function readCurrentPosition(){
     return normalizePositionCoords(fallbackPosition.coords)
   }
 }
-async function sendLocation(){if(busy.value)return;errorMessage.value='';busy.value=true;try{const coords=await readCurrentPosition();await send(`::location:${coords.latitude.toFixed(6)}:${coords.longitude.toFixed(6)}:${Math.round(coords.accuracy)}::`);await scrollLatest(true)}catch(error:any){const code=Number(error?.code);const message=String(error?.message||'');errorMessage.value=code===1?'定位权限未开启，请允许位置权限后再试':code===2?'定位信息不可用，请打开系统定位服务':code===3?'定位超时，请到室外或稍后重试':message&&message.length<140?`发送位置失败：${message}`:'发送位置失败，请稍后重试'}finally{busy.value=false}}
+async function sendLocation(){if(!features.value.locationSharing||busy.value)return;errorMessage.value='';busy.value=true;try{const coords=await readCurrentPosition();await send(`::location:${coords.latitude.toFixed(6)}:${coords.longitude.toFixed(6)}:${Math.round(coords.accuracy)}::`);await scrollLatest(true)}catch(error:any){const code=Number(error?.code);const message=String(error?.message||'');errorMessage.value=code===1?'定位权限未开启，请允许位置权限后再试':code===2?'定位信息不可用，请打开系统定位服务':code===3?'定位超时，请到室外或稍后重试':message&&message.length<140?`发送位置失败：${message}`:'发送位置失败，请稍后重试'}finally{busy.value=false}}
+async function startConfiguredCall(mode: 'audio' | 'video') { const key = mode === 'audio' ? 'audioCall' : 'videoCall'; if (!features.value[key]) { errorMessage.value = '请先在设置中开启此通话功能'; return }; errorMessage.value = ''; await startCall(mode) }
 async function submit() {
   if (!text.value.trim() && !file.value) return
   busy.value = true; errorMessage.value = ''
@@ -208,9 +210,9 @@ async function submit() {
         <div class="partner-copy"><strong>{{ partner?.displayName || '等待伴侣加入' }}</strong><span><i /> 只属于你们的悄悄话</span></div>
         <div v-if="props.mode === 'page'" class="privacy-note">双人私密空间 · 实时同步</div>
         <div class="header-actions">
-          <button class="call-button live-button" :class="{active: liveStatus !== 'idle'}" type="button" :title="liveStatus === 'broadcasting' ? '结束开麦' : liveStatus === 'listening' ? '停止收听' : '直接开麦'" :aria-label="liveStatus === 'broadcasting' ? '结束开麦' : liveStatus === 'listening' ? '停止收听' : '直接开麦'" @click="liveStatus === 'broadcasting' ? stopLive() : liveStatus === 'listening' ? dismissLive() : startLive()"><StopCircle v-if="liveStatus !== 'idle'" :size="18"/><Radio v-else :size="18"/></button>
-          <button class="call-button" type="button" :title="callStatus === 'idle' ? '发起语音通话' : '结束通话'" :aria-label="callStatus === 'idle' ? '发起语音通话' : '结束通话'" @click="callStatus === 'idle' ? startCall('audio') : hangUp()"><PhoneOff v-if="callStatus !== 'idle'" :size="18"/><PhoneCall v-else :size="18"/></button>
-          <button v-if="callStatus === 'idle'" class="call-button video-call-button" type="button" title="发起视频通话" aria-label="发起视频通话" @click="startCall('video')"><Video :size="18"/></button>
+          <button v-if="features.liveMic" class="call-button live-button" :class="{active: liveStatus !== 'idle'}" type="button" :title="liveStatus === 'broadcasting' ? '结束开麦' : liveStatus === 'listening' ? '停止收听' : '直接开麦'" :aria-label="liveStatus === 'broadcasting' ? '结束开麦' : liveStatus === 'listening' ? '停止收听' : '直接开麦'" @click="liveStatus === 'broadcasting' ? stopLive() : liveStatus === 'listening' ? dismissLive() : startLive()"><StopCircle v-if="liveStatus !== 'idle'" :size="18"/><Radio v-else :size="18"/></button>
+          <button v-if="features.audioCall" class="call-button" type="button" :title="callStatus === 'idle' ? '发起语音通话' : '结束通话'" :aria-label="callStatus === 'idle' ? '发起语音通话' : '结束通话'" @click="callStatus === 'idle' ? startConfiguredCall('audio') : hangUp()"><PhoneOff v-if="callStatus !== 'idle'" :size="18"/><PhoneCall v-else :size="18"/></button>
+          <button v-if="features.videoCall && callStatus === 'idle'" class="call-button video-call-button" type="button" title="发起视频通话" aria-label="发起视频通话" @click="startConfiguredCall('video')"><Video :size="18"/></button>
         </div>
       </header>
       <div v-if="liveStatus !== 'idle'" class="live-mic-banner" :class="{broadcasting: liveStatus === 'broadcasting'}">
@@ -257,7 +259,7 @@ async function submit() {
           <button type="button" class="gif-button" title="发送 GIF 表情包" aria-label="发送 GIF 表情包" @click="openGifPicker">GIF</button><input ref="gifInput" type="file" accept="image/gif" hidden @change="choose">
           <label title="发送短视频"><Film :size="21" /><input type="file" accept="video/mp4,video/webm,video/quicktime" hidden @change="choose"></label>
           <button type="button" title="录制语音" :class="{ active: recording }" @click="toggleRecording"><Square v-if="recording" :size="18" fill="currentColor"/><Mic v-else :size="21"/></button>
-          <button type="button" title="发送当前位置（仅你们可见）" aria-label="发送当前位置" :disabled="busy" @click="sendLocation"><MapPin :size="21"/></button>
+          <button v-if="features.locationSharing" type="button" title="发送当前位置（仅你们可见）" aria-label="发送当前位置" :disabled="busy" @click="sendLocation"><MapPin :size="21"/></button>
           <span v-if="recording" class="recording-time">录音 {{ recordSeconds }} 秒</span>
           <button type="button" title="选择表情" :class="{ active: picker === 'emoji' }" @click="picker = picker === 'emoji' ? '' : 'emoji'"><Laugh :size="21" /></button>
         </div>

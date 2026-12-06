@@ -35,7 +35,7 @@ const CallScreen = defineAsyncComponent(() => import('./components/CallScreen.vu
 const HeartAiView = defineAsyncComponent(() => import('./components/HeartAiView.vue'))
 const ListenTogetherView = defineAsyncComponent(() => import('./components/ListenTogetherView.vue'))
 
-const navItems = [
+const allNavItems = [
   { label: '首页', icon: Home },
   { label: '时光', icon: History },
   { label: '相册', icon: Image },
@@ -46,8 +46,10 @@ const navItems = [
   { label: '心动AI', icon: BrainCircuit },
   { label: '一起听', icon: Music2 },
 ]
+const { features, load: loadCoupleSettings, subscribe: subscribeCoupleSettings, disconnect: disconnectCoupleSettings } = useCoupleSettings()
+const navItems = computed(() => allNavItems.filter(item => item.label !== '心动AI' || features.value.heartAi))
 const NAV_STORAGE_KEY = 'couplespace-active-nav'
-const NAV_LABELS = new Set(navItems.map(item => item.label))
+const NAV_LABELS = new Set(allNavItems.map(item => item.label))
 const activeNav = ref('首页')
 const pageError = ref('')
 const pageRenderKey = ref(0)
@@ -81,7 +83,7 @@ const { items: togetherItems, loadItems } = useTogetherList()
 const { members, loadMembers, subscribeMembers, disconnectMembers } = useAccountManagement()
 const { partnerOnline, connectPresence, disconnectPresence } = useCouplePresence()
 const { messages, unreadCount, loadMessages, subscribe: subscribeMessages, markRead, disconnect: disconnectMessages } = useMessages()
-const { callStatus, ensureChannel: ensureCallChannel, disconnectCall } = useCoupleCall()
+const { callStatus, callMode, ensureChannel: ensureCallChannel, disconnectCall } = useCoupleCall()
 const { liveStatus, liveError, liveRemoteMuted, liveRemoteName, liveNeedsGesture, ensureLiveChannel, stopLive, dismissLive, resumeLiveAudio, disconnectLive } = useCoupleLiveMic()
 const { register: registerPushNotifications } = usePushNotifications()
 const { notifications, unreadCount: notificationUnreadCount, aiLoading: notificationAiLoading, refreshAiWorks, markRead: markNotificationRead, markAllRead: markAllNotificationsRead } = useNotificationCenter()
@@ -105,6 +107,8 @@ function settleWithin<T>(promise: Promise<T>, timeout = 7000) {
 async function loadHomeData() {
   // Keep network stalls from blocking the shell. Each source can finish and
   // update its own view independently while the home screen is already usable.
+  await settleWithin(loadCoupleSettings().catch(() => undefined))
+  await settleWithin(subscribeCoupleSettings().catch(() => undefined))
   await Promise.allSettled([
     loadAnniversaries(),
     loadMemories(),
@@ -130,7 +134,7 @@ function handleCoupleActivity(event: Event) {
   else if (detail.target === '相册') void loadAlbums(true)
   else if (detail.target === '清单') void loadItems()
   else if (detail.target === '纪念日') void loadAnniversaries()
-  else if (detail.target === '心动AI') void refreshAiWorks()
+  else if (detail.target === '心动AI' && features.value.heartAi) void refreshAiWorks()
 }
 
 function startPairedBootstrap() {
@@ -141,8 +145,8 @@ function startPairedBootstrap() {
   // to render the first screen. Starting them after the initial data burst
   // keeps mobile login and check-in responsive on high-latency networks.
   const startDeferredServices = () => {
-    void settleWithin(ensureCallChannel().catch(() => undefined), 5000)
-    void settleWithin(ensureLiveChannel().catch(() => undefined), 5000)
+    if (features.value.audioCall || features.value.videoCall) void settleWithin(ensureCallChannel().catch(() => undefined), 5000)
+    if (features.value.liveMic) void settleWithin(ensureLiveChannel().catch(() => undefined), 5000)
     void registerPushNotifications()
   }
   if (import.meta.client && 'requestIdleCallback' in window) {
@@ -215,20 +219,16 @@ function openInviteSettings() {
 }
 
 async function reconnectSpaceServices() {
-  await Promise.allSettled([
-    connectPresence(),
-    subscribeMessages(),
-    subscribeAlbumPhotos(),
-    ensureCallChannel(),
-    ensureLiveChannel(),
-  ])
+  const services = [connectPresence(), subscribeMessages(), subscribeAlbumPhotos(), subscribeCoupleSettings()]
+  if (features.value.audioCall || features.value.videoCall) services.push(ensureCallChannel())
+  if (features.value.liveMic) services.push(ensureLiveChannel())
+  await Promise.allSettled(services)
 }
 
 onMounted(async () => {
   // Keep the selected workspace stable if an async feature causes the shell
   // to be recreated. Music playback must never appear to send the user home.
   const savedNav = localStorage.getItem(NAV_STORAGE_KEY)
-  if (savedNav && NAV_LABELS.has(savedNav)) activeNav.value = savedNav
   syncOnlineState()
   window.addEventListener('couple-space:activity', handleCoupleActivity)
   window.addEventListener('online', syncOnlineState)
@@ -239,6 +239,8 @@ onMounted(async () => {
   // A rejected Supabase request used to abort this hook before appReady was
   // set, leaving users on the infinite "正在打开我们的空间" screen.
   await settleWithin(initialize().catch(() => undefined), 3000)
+  if (stage.value === 'paired') await settleWithin(loadCoupleSettings().catch(() => undefined), 2500)
+  if (savedNav && NAV_LABELS.has(savedNav) && (savedNav !== '心动AI' || features.value.heartAi)) activeNav.value = savedNav
   authVisible.value = stage.value !== 'paired'
   if (stage.value === 'paired') {
     maybeShowFirstRunChecklist()
@@ -260,11 +262,21 @@ watch(stage, async value => {
     pairedBootstrapStarted = false
     await disconnectCall()
     await disconnectLive()
+    await disconnectCoupleSettings()
     await disconnectPresence()
     await disconnectMessages()
     await disconnectMembers()
     await disconnectAlbumPhotos()
   }
+})
+watch(features, (value) => {
+  if (!value.heartAi && activeNav.value === '心动AI') activeNav.value = '首页'
+  if (stage.value !== 'paired') return
+  if (value.audioCall || value.videoCall) void ensureCallChannel().catch(() => undefined)
+  else void disconnectCall()
+  if (callStatus.value !== 'idle' && ((callMode.value === 'audio' && !value.audioCall) || (callMode.value === 'video' && !value.videoCall))) void disconnectCall()
+  if (value.liveMic) void ensureLiveChannel().catch(() => undefined)
+  else void disconnectLive()
 })
 watch(callStatus, value => { if (value === 'ringing') chatVisible.value = true })
 watch(() => messages.value.length, (length, previousLength) => {
@@ -279,7 +291,7 @@ watch(() => messages.value.length, (length, previousLength) => {
   messageToastTimer = setTimeout(() => { messageToast.value = null }, 5000)
 })
 const firstRunHasMedia = computed(() => allPhotos.value.length > 0)
-onBeforeUnmount(async () => { pageMotionContext?.revert(); if (romanceOpeningTimer) clearTimeout(romanceOpeningTimer); if (deferredBootstrapTimer) clearTimeout(deferredBootstrapTimer); window.removeEventListener('couple-space:activity', handleCoupleActivity); window.removeEventListener('online', syncOnlineState); window.removeEventListener('offline', syncOnlineState); await disconnectCall(); await disconnectLive(); await disconnectPresence(); await disconnectMessages(); await disconnectMembers(); await disconnectAlbumPhotos() })
+onBeforeUnmount(async () => { pageMotionContext?.revert(); if (romanceOpeningTimer) clearTimeout(romanceOpeningTimer); if (deferredBootstrapTimer) clearTimeout(deferredBootstrapTimer); window.removeEventListener('couple-space:activity', handleCoupleActivity); window.removeEventListener('online', syncOnlineState); window.removeEventListener('offline', syncOnlineState); await disconnectCall(); await disconnectLive(); await disconnectCoupleSettings(); await disconnectPresence(); await disconnectMessages(); await disconnectMembers(); await disconnectAlbumPhotos() })
 
 async function openChat() {
   messageToast.value = null
@@ -307,6 +319,10 @@ function openTimelineComposer() {
 
 function selectNav(label: string) {
   pageError.value = ''
+  if (label === '心动AI' && !features.value.heartAi) {
+    accountVisible.value = true
+    return
+  }
   if (label === '通知中心') {
     notificationVisible.value = true
     return
@@ -341,8 +357,7 @@ function selectNav(label: string) {
 
 function navigateFromNotification(label: string) {
   notificationVisible.value = false
-  activeNav.value = label
-  if (label === '悄悄话') chatVisible.value = false
+  selectNav(label)
 }
 
 function retryPage() {
@@ -435,7 +450,7 @@ watch(activeNav, () => {
   <AppUpdatePrompt />
   <PwaInstallPrompt />
   <UploadQueuePanel />
-  <BrandSplash />
+
   <FirstRunOnboarding v-if="firstRunIntroVisible" phase="intro" @complete="completeFirstRunIntro" />
   <div v-if="!appReady" class="app-loading"><Heart :size="28" fill="currentColor" /><span>正在打开我们的空间</span></div>
   <AuthFlow v-else-if="authVisible" @complete="authVisible = false" />
@@ -568,7 +583,7 @@ button:focus-visible { outline: 3px solid rgba(168, 139, 216, 0.35); outline-off
     var(--bg);
 }
 .main-content, .mobile-nav { position: relative; z-index: 1; }
-.page-stage { position: relative; min-height: 1px; will-change: transform, opacity; }
+.page-stage { position: relative; min-height: 1px; will-change: opacity; }
 .page-stage-enter-active, .page-stage-leave-active { pointer-events: none; }
 .layer-enter-active, .layer-leave-active { transition: opacity .22s ease; }
 .layer-enter-from, .layer-leave-to { opacity: 0; }
@@ -731,7 +746,7 @@ button:focus-visible { outline: 3px solid rgba(168, 139, 216, 0.35); outline-off
   .hero-section { grid-template-columns: 1fr 1fr; }
   .hero-copy { padding: 36px 28px; }
   .hero-copy h2 strong { font-size: 56px; }
-  .mobile-nav { position: fixed; z-index: 30; right: 14px; bottom: max(12px, env(safe-area-inset-bottom)); left: 14px; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); align-items: center; height: 72px; padding: 8px; border-radius: 24px; }
+  .mobile-nav { position: fixed; z-index: 30; right: 14px; bottom: max(12px, env(safe-area-inset-bottom)); left: 14px; display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); align-items: center; height: 72px; padding: 8px; border-radius: 24px; }
   .mobile-nav-button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; min-height: 52px; height: 52px; padding: 3px 1px; border: 0; border-radius: 15px; background: transparent; color: #9991a2; }
   .mobile-nav-button svg { width: 18px; height: 18px; flex: 0 0 auto; }
   .mobile-nav-button span { max-width: 100%; overflow: hidden; font-size: 9px; font-weight: 700; line-height: 1.15; text-overflow: ellipsis; white-space: nowrap; }
@@ -802,11 +817,6 @@ button:focus-visible { outline: 3px solid rgba(168, 139, 216, 0.35); outline-off
   .cover-picker,.account-panel{max-height:calc(100dvh - env(safe-area-inset-top));}
   .main-content,.app-shell>main{padding-bottom:calc(34px + env(safe-area-inset-bottom))}
 
-  /* Every mobile sheet ends above the app navigation, not behind it. */
-  :is(.modal-overlay,.editor-overlay,.account-overlay,.cover-picker-overlay){bottom:calc(82px + env(safe-area-inset-bottom))!important;padding-bottom:8px!important}
-  :is(.album-modal,.upload-modal,.memory-editor,.item-editor,.ann-editor,.account-panel,.cover-picker){max-height:calc(100dvh - max(8px,env(safe-area-inset-top)) - 90px - env(safe-area-inset-bottom))!important}
-  :is(.album-modal,.memory-editor,.item-editor,.ann-editor)>footer{position:sticky!important;z-index:8!important;bottom:0!important;margin-right:-18px!important;margin-left:-18px!important;padding:12px 18px 14px!important;background:#fff8fc!important;box-shadow:0 -10px 28px rgba(84,48,96,.09)!important}
-  :is(.album-modal,.memory-editor,.item-editor,.ann-editor)>footer :is(.confirm,.save-button,.save){min-height:48px!important;min-width:0!important;flex:1!important;justify-content:center!important;white-space:nowrap!important}
 }
 
 /* Quiet editorial layer: one accent color, clear surfaces, and photos before decoration. */
@@ -1131,4 +1141,93 @@ button:focus-visible { outline: 3px solid rgba(168, 139, 216, 0.35); outline-off
 .app-shell .page-stage .pet-scene.scene-night {
   background: linear-gradient(145deg, rgba(102,114,184,.78), rgba(139,116,187,.66) 54%, rgba(52,59,117,.68)) !important;
 }
+</style>
+
+<style>
+/* Keep edit surfaces scrollable on short screens, not just in mobile viewports. */
+:is(.album-modal, .upload-modal, .memory-editor, .item-editor, .ann-editor, .account-panel, .cover-picker) {
+  box-sizing: border-box;
+  min-height: 0;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+:is(.album-modal, .memory-editor, .item-editor, .ann-editor) > footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 8;
+  background: #fff8fc;
+  box-shadow: 0 -10px 28px rgba(84,48,96,.09);
+}
+
+/* Keep mobile sheets inside the safe area and let the sheet itself scroll. */
+@media (max-width: 650px) {
+  :is(.editor-overlay, .modal-overlay, .account-overlay, .cover-picker-overlay) {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 90 !important;
+    align-items: end !important;
+    justify-items: center !important;
+    padding: max(8px, env(safe-area-inset-top)) 10px calc(78px + max(8px, env(safe-area-inset-bottom))) !important;
+    overscroll-behavior: contain;
+  }
+
+  :is(.album-modal, .upload-modal, .memory-editor, .item-editor, .ann-editor, .account-panel, .cover-picker) {
+    box-sizing: border-box;
+    max-height: calc(100dvh - max(8px, env(safe-area-inset-top)) - 78px - max(8px, env(safe-area-inset-bottom))) !important;
+    min-height: 0;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+  }
+
+  :is(.album-modal, .memory-editor, .item-editor, .ann-editor) > footer {
+    position: sticky !important;
+    bottom: 0 !important;
+    z-index: 8 !important;
+    margin-right: -18px !important;
+    margin-left: -18px !important;
+    padding: 12px 18px max(14px, env(safe-area-inset-bottom)) !important;
+    background: #fff8fc !important;
+    box-shadow: 0 -10px 28px rgba(84,48,96,.09) !important;
+  }
+
+  :is(.album-modal, .memory-editor, .item-editor, .ann-editor) > footer button {
+    min-height: 48px;
+    min-width: 0;
+  }
+
+  .app-shell .page-stage .hero-section {
+    grid-template-columns: minmax(0, 1fr) !important;
+    height: auto !important;
+    min-height: 0 !important;
+  }
+
+  .app-shell .page-stage .hero-copy {
+    min-height: 0 !important;
+    padding: 24px 20px !important;
+  }
+
+  .app-shell .page-stage .hero-photo {
+    height: clamp(180px, 52vw, 230px) !important;
+    min-height: 0 !important;
+    margin-left: 0 !important;
+    mask-image: none !important;
+    -webkit-mask-image: none !important;
+  }
+
+  .app-shell .standalone-page-back {
+    position: static !important;
+    display: flex !important;
+    width: fit-content;
+    margin: 0 auto 10px 0;
+  }
+}
+
+.cover-picker-error { color: #bd5776; font-size: 11px; line-height: 1.5; }
+.cover-photo-grid button:disabled { cursor: wait; opacity: .62; }
 </style>

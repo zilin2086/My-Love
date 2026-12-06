@@ -154,6 +154,7 @@ export function useCoupleCall() {
   const { $supabase } = useNuxtApp()
   const config = useRuntimeConfig()
   const { profile, demoMode } = useCoupleAuth()
+  const { features } = useCoupleSettings()
   function roomId() { return `love-home-${profile.value?.coupleId || 'demo'}` }
 
   async function broadcast(event: string, payload: Record<string, unknown> = {}) {
@@ -185,11 +186,13 @@ export function useCoupleCall() {
       signalChannel = $supabase.channel(`zego-call:${profile.value!.coupleId}`, { config: { private: true, broadcast: { self: false, ack: true } } })
         .on('broadcast', { event: 'offer' }, ({ payload }: any) => {
           if (payload?.senderId === profile.value?.id || callStatus.value !== 'idle') return
+          const incomingMode: CallMode = payload?.callMode === 'video' ? 'video' : 'audio'
+          if (!features.value[incomingMode === 'video' ? 'videoCall' : 'audioCall']) return
           const incomingCallId = String(payload?.callId || '')
           if (incomingCallId && incomingCallId === pendingInviteId) return
           pendingInviteId = incomingCallId
           pendingInvite = true
-          pendingCallMode = payload?.callMode === 'video' ? 'video' : 'audio'
+          pendingCallMode = incomingMode
           callMode.value = pendingCallMode
           callStatus.value = 'ringing'
           void startRingtone('TA', pendingCallMode)
@@ -361,6 +364,7 @@ export function useCoupleCall() {
 
   async function startCall(mode: CallMode = 'audio') {
     if (callStatus.value !== 'idle') return
+    if (!features.value[mode === 'video' ? 'videoCall' : 'audioCall']) { callError.value = '请先在设置中开启此通话功能'; return }
     callError.value = ''
     try {
       void requestSystemAlerts()
@@ -395,6 +399,7 @@ export function useCoupleCall() {
 
   async function acceptCall() {
     if (!pendingInvite || callStatus.value !== 'ringing') return
+    if (!features.value[pendingCallMode === 'video' ? 'videoCall' : 'audioCall']) { cleanup(); return }
     callError.value = ''; pendingInvite = false; stopRingtone()
     try {
       await ensureChannel()

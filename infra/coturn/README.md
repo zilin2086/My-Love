@@ -59,7 +59,7 @@ supabase secrets set TURN_CREDENTIAL_TTL="3600"
 supabase functions deploy turn-credentials
 ```
 
-The browser and APK request a one-hour credential after login. The long-lived shared secret stays in Supabase and on the VPS, never in the app bundle.
+The `turn-credentials` function returns short-lived credentials, but the current browser/APK call flow uses ZEGO Express and does not request these TURN credentials. Deploying Coturn and setting these secrets alone will not affect calls; wire the returned ICE servers into a future self-hosted WebRTC or TURN-fallback client before enabling it.
 
 ZEGO 云通话使用独立的短期 Token。设置完成后部署：
 

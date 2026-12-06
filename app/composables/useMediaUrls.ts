@@ -72,7 +72,10 @@ function loadPersistedCache() {
     })
   } catch { /* Storage can be unavailable in private browsing. */ }
 }
-function cacheUrl(key: string, url: string, expiresAt = Date.now() + CACHE_TTL) {
+function cacheUrl(key: string, url: string, expiresIn = 86400) {
+  // Leave a one-minute margin so a cached URL is refreshed before its signature expires.
+  const ttl = Math.min(CACHE_TTL, Math.max(0, expiresIn * 1000 - 60_000))
+  const expiresAt = Date.now() + ttl
   // Refresh insertion order so the newest 300 entries survive the size cap.
   signedUrlCache.delete(key)
   signedUrlCache.set(key, { url, expiresAt })
@@ -153,7 +156,7 @@ async function materializeMediaUrl(key: string, signedUrl: string, cacheable: bo
 }
 
 export async function clearCachedMedia(path?: string) {
-  if (!import.meta.client || !('caches' in window)) return
+  if (!import.meta.client) return
   try {
     const matches = (key: string) => !path || key.includes(path)
     for (const [key, objectUrl] of mediaObjectUrlCache) if (matches(key)) { URL.revokeObjectURL(objectUrl); mediaObjectUrlCache.delete(key) }
@@ -161,9 +164,11 @@ export async function clearCachedMedia(path?: string) {
     const persisted = JSON.parse(window.localStorage.getItem(PERSISTED_CACHE_KEY) || '{}') as Record<string, CachedUrl>
     Object.keys(persisted).forEach(key => { if (matches(key)) delete persisted[key] })
     window.localStorage.setItem(PERSISTED_CACHE_KEY, JSON.stringify(persisted))
-    const cache = await window.caches.open(MEDIA_CACHE_NAME)
-    const keys = await cache.keys()
-    await Promise.all(keys.filter(request => !path || decodeURIComponent(request.url.split('/').pop() || '').includes(path)).map(request => cache.delete(request)))
+    if ('caches' in window) {
+      const cache = await window.caches.open(MEDIA_CACHE_NAME)
+      const keys = await cache.keys()
+      await Promise.all(keys.filter(request => !path || decodeURIComponent(request.url.split('/').pop() || '').includes(path)).map(request => cache.delete(request)))
+    }
   } catch { /* Cache cleanup is best effort. */ }
 }
 
@@ -172,12 +177,29 @@ export function mediaBucketForPath(path: string, legacy = false) {
   return path.includes('/album-media/') || path.startsWith('album-media/') ? 'album-media' : 'memory-photos'
 }
 
-export async function createMediaSignedUrl(supabase: SupabaseLike | null | undefined, path: string, bucket?: string, transform?: MediaTransform, expiresIn = 86400) {
+function removePersistedUrl(key: string) {
+  if (typeof window === 'undefined') return
+  for (const name of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      const storage = window[name]
+      const entries = JSON.parse(storage.getItem(PERSISTED_CACHE_KEY) || '{}') as Record<string, CachedUrl>
+      delete entries[key]
+      storage.setItem(PERSISTED_CACHE_KEY, JSON.stringify(entries))
+    } catch { /* Storage can be unavailable in private browsing. */ }
+  }
+}
+
+export async function createMediaSignedUrl(supabase: SupabaseLike | null | undefined, path: string, bucket?: string, transform?: MediaTransform, expiresIn = 86400, forceRefresh = false) {
   if (!supabase || !path) return ''
   loadPersistedCache()
   const targetBucket = bucket || mediaBucketForPath(path)
   const key = cacheKey(targetBucket, path, transform)
-  const cachedMedia = await readCachedMedia(key)
+  if (forceRefresh) {
+    signedUrlCache.delete(key)
+    pendingUrlRequests.delete(key)
+    removePersistedUrl(key)
+  }
+  const cachedMedia = forceRefresh ? '' : await readCachedMedia(key)
   if (cachedMedia) return cachedMedia
   const cached = signedUrlCache.get(key)
   if (cached && cached.expiresAt > Date.now()) return materializeMediaUrl(key, cached.url, shouldCacheMedia(path, transform))
@@ -191,20 +213,20 @@ export async function createMediaSignedUrl(supabase: SupabaseLike | null | undef
         const r2Urls = await signR2Urls(gateway, token, [path], expiresIn)
         const r2Url = r2Urls.get(path)
         if (r2Url) {
-          cacheUrl(key, r2Url)
+          cacheUrl(key, r2Url, expiresIn)
           return materializeMediaUrl(key, r2Url, shouldCacheMedia(path, transform))
         }
       }
 
       const response = await withTimeout(supabase.storage.from(targetBucket).createSignedUrl(path, expiresIn, transform ? { transform } : undefined))
-      if (response && response.data?.signedUrl) { cacheUrl(key, response.data.signedUrl); return materializeMediaUrl(key, response.data.signedUrl, shouldCacheMedia(path, transform)) }
+      if (response && response.data?.signedUrl) { cacheUrl(key, response.data.signedUrl, expiresIn); return materializeMediaUrl(key, response.data.signedUrl, shouldCacheMedia(path, transform)) }
       // Image transformation can be unavailable for an older bucket or a
       // regional edge. Fall back to the original signed object instead of
       // leaving the tile spinning forever.
       if (transform) {
         const fallback = await withTimeout(supabase.storage.from(targetBucket).createSignedUrl(path, expiresIn))
         const url = fallback?.data?.signedUrl || ''
-        if (url) { cacheUrl(key, url); cacheUrl(cacheKey(targetBucket, path), url) }
+        if (url) { cacheUrl(key, url, expiresIn); cacheUrl(cacheKey(targetBucket, path), url, expiresIn) }
         return url ? materializeMediaUrl(key, url, shouldCacheMedia(path, transform)) : ''
       }
       return ''
@@ -250,7 +272,7 @@ export async function createMediaSignedUrls(supabase: SupabaseLike | null | unde
         const r2Url = r2Urls.get(item.path)
         if (!r2Url) return
         const itemKey = cacheKey(bucket, item.path, item.transform)
-        cacheUrl(itemKey, r2Url)
+        cacheUrl(itemKey, r2Url, expiresIn)
         result.set(`${bucket}:${item.path}`, await materializeMediaUrl(itemKey, r2Url, shouldCacheMedia(item.path, item.transform)))
       }))
     }
@@ -263,7 +285,7 @@ export async function createMediaSignedUrls(supabase: SupabaseLike | null | unde
       await Promise.all((response?.data || []).filter(item => item.path && item.signedUrl).map(async item => {
         const transform = remaining.find(candidate => candidate.path === item.path)?.transform
         const itemKey = cacheKey(bucket, item.path!, transform)
-        cacheUrl(itemKey, item.signedUrl!)
+        cacheUrl(itemKey, item.signedUrl!, expiresIn)
         result.set(`${bucket}:${item.path}`, await materializeMediaUrl(itemKey, item.signedUrl!, shouldCacheMedia(item.path!, transform)))
       }))
     }
@@ -283,7 +305,8 @@ export async function refreshMediaElement(event: Event, supabase: SupabaseLike |
   const element = event.currentTarget as (HTMLImageElement | HTMLVideoElement | HTMLAudioElement) | null
   if (!element || !path || element.dataset.mediaRetried === '1') return false
   element.dataset.mediaRetried = '1'
-  const nextUrl = await createMediaSignedUrl(supabase, path, bucket, transform)
+  await clearCachedMedia(path)
+  const nextUrl = await createMediaSignedUrl(supabase, path, bucket, transform, 86400, true)
   if (!nextUrl) return false
   element.src = nextUrl
   if (element instanceof HTMLVideoElement) element.load()

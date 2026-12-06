@@ -214,8 +214,9 @@ NUXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
 
 - `NUXT_PUBLIC_AMAP_KEY`：高德地图 Web 端 Key。
 - `NUXT_PUBLIC_AMAP_SECURITY_CODE`：高德安全密钥。
-- `NUXT_PUBLIC_ZEGO_APP_ID`：ZEGO App ID。
-- `NUXT_PUBLIC_ZEGO_SERVER`：ZEGO WebSocket 服务地址。
+- `NUXT_PUBLIC_R2_GATEWAY_URL`：可选，Cloudflare R2 签名/上传网关地址；网关需允许实际 Web 域名的跨域请求。
+- `NUXT_PUBLIC_ZEGO_APP_ID`：启用音视频通话时填写 ZEGO App ID。
+- `NUXT_PUBLIC_ZEGO_SERVER`：可选，ZEGO WebSocket 服务地址，通常留空使用 ZEGO 自动发现。
 
 ### 3. 初始化 Supabase
 
@@ -226,6 +227,8 @@ npx supabase login
 npx supabase link --project-ref your-project-ref
 npx supabase db push
 ```
+
+`037_couple_settings_cover.sql` 会为情侣空间添加固定首页封面和共享功能开关字段，并通知 PostgREST 刷新 schema cache。新部署请一并应用；已有部署必须先在项目目录运行 `npx supabase db push`（或在 Supabase SQL Editor 执行该迁移），再重新加载应用。若仍提示字段不存在，请在 SQL Editor 执行 `NOTIFY pgrst, 'reload schema';` 并等待 schema cache 刷新。迁移未完成前，设置会暂存在当前设备，不能同步到伴侣设备。
 
 再部署 Edge Functions：
 
@@ -241,7 +244,9 @@ Edge Function Secrets 应在 Supabase 控制台配置：
 - `DEEPSEEK_API_KEY`（必填，只配置在 Supabase Secrets）
 - `DEEPSEEK_BASE_URL`（可选，默认 `https://api.deepseek.com/v1`）
 - `DEEPSEEK_MODEL`（可选，默认 `deepseek-flash`）
-- `ZEGO_SERVER_SECRET`
+- `ZEGO_APP_ID`（启用音视频通话时必填，与前端 `NUXT_PUBLIC_ZEGO_APP_ID` 一致）
+- `ZEGO_SERVER_SECRET`（ZEGO 控制台生成的 ServerSecret，不是 AppSign）
+- `ZEGO_TOKEN_TTL`（可选，短期通话 Token 有效秒数，默认 3600）
 
 这些值只应该存在于服务端 Secrets 中，不要写进 `.env`、README、前端代码或提交记录。
 如果仍需临时切回旧 MiMo 服务，可设置 `AI_PROVIDER=mimo`，并配置 `MIMO_API_KEY`；`MIMO_BASE_URL` 和 `MIMO_MODEL` 可选。
@@ -252,6 +257,23 @@ Edge Function Secrets 应在 Supabase 控制台配置：
 npx supabase secrets set AI_PROVIDER=deepseek DEEPSEEK_API_KEY=你的密钥 DEEPSEEK_MODEL=deepseek-flash
 npx supabase functions deploy heart-ai
 ```
+
+### 可选：开启音视频通话
+
+当前音频、视频和直接开麦使用 ZEGO Express，不需要自行部署 TURN 才能工作。ZEGO 的 ServerSecret 只能保存在 Supabase Secrets；网页和 Android APK 都只需要相同的 App ID：
+
+```env
+NUXT_PUBLIC_ZEGO_APP_ID=你的ZEGO_APP_ID
+```
+
+```bash
+npx supabase secrets set ZEGO_APP_ID=你的ZEGO_APP_ID ZEGO_SERVER_SECRET=你的ServerSecret ZEGO_TOKEN_TTL=3600
+npx supabase functions deploy zego-token
+```
+
+重新构建/部署 Web 和 Android 后，在应用「设置 → 可选功能」中分别开启语音通话或视频通话。通话双方需要网络连接；发起通话时，浏览器或 Android 还会请求麦克风权限，视频通话另需摄像头权限。网页必须通过 HTTPS（或本机 localhost）运行。`NUXT_PUBLIC_ZEGO_SERVER` 一般留空；只有 ZEGO 控制台/客服为你的 App ID 指定了专用接入地址时才填写。
+
+仓库中的 `turn-credentials` Edge Function 和 `infra/coturn/` 是自建 TURN 的可选基础设施，目前客户端 ZEGO 通话流程没有调用它们。只有计划改成自建 WebRTC/接入 TURN fallback 时，才需要部署 Coturn、设置 `TURN_SHARED_SECRET` 与 `TURN_URLS` 并把短期 ICE 凭据接入客户端；仅配置这些 Secrets 不会改变当前通话链路。
 
 ### 4. 启动开发环境
 
@@ -298,7 +320,7 @@ Love小家处理的是情侣之间的照片、视频、消息和位置，因此�
 
 - 每个用户属于一个情侣空间，业务查询以 `couple_id` 为边界。
 - Supabase Postgres 使用 RLS 限制同一情侣空间之外的访问。
-- 私密媒体使用 Storage 签名地址，不把公开永久文件 URL 作为主要访问方式。
+- 私密媒体通过 Cloudflare R2 签名网关或 Supabase Storage 签名地址访问，不把公开永久文件 URL 作为主要访问方式。
 - 前端只使用 Supabase anon key；service role key、ZEGO ServerSecret、AI Key 只允许放在服务端。
 - AI 请求通过 Edge Function 转发，避免在浏览器暴露供应商密钥。
 - 账户设置中不会显示用户密码，只提供修改或重置能力。
@@ -311,11 +333,23 @@ Love小家处理的是情侣之间的照片、视频、消息和位置，因此�
 | Web 登录与情侣空间 | ✅ 可用 | 需要配置 Supabase Auth 和数据库 |
 | 首页、相册、时光、纪念日、清单 | ✅ 可用 | 支持真实数据和演示模式 |
 | 双人实时文字与媒体消息 | ✅ 可用 | 需要消息表、Storage 和 Realtime |
-| AI 约会、日记、情书 | ✅ 可用 | 需要部署 `heart-ai` 并配置 DeepSeek Secrets |
-| 真实地图与位置分享 | 🧪 配置后可用 | 需要地图 Key、域名白名单和定位权限 |
-| 音频/视频通话 | 🧪 配置后可用 | 需要 ZEGO ServerSecret、浏览器媒体权限 |
+| AI 约会、日记、情书 | ✅ 可用 | 需在设置中启用，并部署 `heart-ai`、配置 DeepSeek Secrets |
+| 真实地图与位置分享 | 🧪 配置后可用 | 默认关闭；开启后需要地图 Key、域名白名单和定位权限 |
+| 音频/视频通话 | 🧪 配置后可用 | 默认关闭；需部署 `zego-token`、配置 ZEGO Secrets 和设备媒体权限 |
 | 3D 宠物与成长系统 | 🚧 持续完善 | 当前已接入模型、皮肤、配饰和互动基础 |
 | Android / Windows 发布 | ✅ 可构建 | 正式发布需要各平台签名和商店配置 |
+
+## 最近修改记录
+
+- 修复纪念日编辑弹窗在手机端无法完整显示/滚动的问题；固定底部操作区，并在编辑时提供可见的删除按钮。
+- 调整移动端编辑弹层为安全区内、底部导航上方滚动，按钮区固定显示且不与 dock 重叠；优化首页照片区在窄屏下的排列和高度。
+- 首页封面改为保存在情侣空间中的固定照片路径；选择后网页和 APP 同步显示，后续上传照片不再自动替换。未选择封面时使用较早的共同照片作为稳定回退图。
+- 图片加载失败时重新获取签名 URL，并按签名有效期缓存，减少过期/失效地址导致的 Web 端偶发加载失败。
+- 心动 AI、位置分享、语音通话、视频通话及直接开麦增加默认关闭的设置开关；开关存放在情侣空间，双方及 Web/APP 共用。
+- 新增 `037_couple_settings_cover.sql`，用于共享设置、封面路径和 Realtime 同步；旧 Supabase 项目需执行 `npx supabase db push`，缺字段时应用会提示迁移状态并暂存本机设置。
+- 修复设置页在一起日期控件窄屏溢出；编辑菜单取消绘制裁切，并修正页面过渡容器对固定弹层的定位影响。
+- 移除开屏强制展示的软件声明页，应用不再要求首次确认声明。
+- 移动端弹层预留底部 dock 区域，保证纪念日、计划和回忆编辑时取消/保存按钮完整可点。
 
 ## 路线图
 
@@ -356,7 +390,7 @@ ZEGO 的前端 App ID 不能替代 ServerSecret。请在 Supabase Edge Function 
 
 ### 为什么照片加载失败或很慢？
 
-确认 Storage bucket、RLS、签名地址和部署域名配置正确。项目会使用签名地址、图片变换、浏览器 Cache Storage 和分批加载，但首次访问大视频仍然受网络和文件大小影响。
+确认 R2 网关地址、对象路径、签名权限和 CORS 配置正确，并检查浏览器开发者工具中的图片请求状态。R2 网关应允许部署网页域名对签名接口发送带 `Authorization` 的 POST 请求（含 OPTIONS 预检），并允许读取 R2 对象；更新网关/域名后请重新构建 Web 与 APK。项目会在图片失败时重新签名，不应把签名 URL 长期写入数据库。若手机能显示但网页仍失败，优先检查网关的 CORS allow-origin/allow-headers、签名 URL 到期时间，以及 Web 域名是否被网关允许；本仓库不包含你当前部署的 R2 Worker/Gateway 实现，需在对应 Cloudflare 项目中核对这些设置。
 
 ### 能不能只使用网页，不构建 APK？
 

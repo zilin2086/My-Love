@@ -23,6 +23,7 @@ const props = defineProps<{ navigate: (label: string) => void }>()
 const emit = defineEmits<{ timeline: [] }>()
 
 const { profile } = useCoupleAuth()
+const { coverPath, load: loadCoupleSettings, setCoverPath } = useCoupleSettings()
 const { members } = useAccountManagement()
 const { anniversaries, relationshipStart, relationshipStartTime, nextAnniversary } = useAnniversaries()
 const { memories } = useMemories()
@@ -33,7 +34,8 @@ const { unreadCount: notificationUnreadCount } = useNotificationCenter()
 const { $supabase } = useNuxtApp()
 
 const coverPickerVisible = ref(false)
-const selectedCoverPath = ref('')
+const coverSaving = ref(false)
+const coverError = ref('')
 const selectedCoverUrl = ref('')
 const displayedHeroPhoto = ref('')
 const heroPhotoShape = ref<'wide' | 'square' | 'portrait'>('wide')
@@ -54,14 +56,36 @@ const relationshipLabel = computed(() => {
 const nextOccurrence = computed(() => (nextAnniversary.value ? occurrence(nextAnniversary.value) : null))
 
 const latestMemory = computed(() => memories.value[0] || null)
-const homeHeroPhoto = computed(() => selectedCoverUrl.value || latestMemory.value?.photos[0]?.url || allPhotos.value[0]?.url || '')
-const homeHeroPath = computed(() => selectedCoverPath.value || latestMemory.value?.photos[0]?.path || allPhotos.value[0]?.path || '')
-const homeHeroLocation = computed(() =>
-  latestMemory.value?.photos[0] ? latestMemory.value.location : allPhotos.value[0]?.albumName || '',
-)
+const defaultHeroPhoto = computed(() => {
+  const photos = allPhotos.value.filter(photo => photo.url)
+  return photos[photos.length - 1] || null
+})
+const selectedCoverPhoto = computed(() => allPhotos.value.find(photo => photo.path === coverPath.value || photo.videoPosterPath === coverPath.value) || null)
+const homeHeroPhoto = computed(() => selectedCoverUrl.value || defaultHeroPhoto.value?.url || '')
+const homeHeroPath = computed(() => coverPath.value
+  ? selectedCoverPhoto.value?.mediaType === 'video' ? selectedCoverPhoto.value.videoPosterPath || selectedCoverPhoto.value.path : coverPath.value
+  : defaultHeroPhoto.value?.mediaType === 'video' ? defaultHeroPhoto.value.videoPosterPath || defaultHeroPhoto.value.path : defaultHeroPhoto.value?.path || '')
+const homeHeroLocation = computed(() => coverPath.value
+  ? selectedCoverPhoto.value?.albumName || selectedCoverPhoto.value?.caption || ''
+  : defaultHeroPhoto.value?.albumName || latestMemory.value?.location || '')
 const homePlans = computed(() => togetherItems.value.slice(0, 3))
 const completedPlanCount = computed(() => togetherItems.value.filter(i => i.completed).length)
 const latestSharedMedia = computed(() => allPhotos.value.filter(p => p.url).slice(0, 10))
+
+watch([coverPath, () => allPhotos.value.map(photo => photo.url).join('|')], async ([path]) => {
+  const selectedPath = String(path || '')
+  if (!selectedPath) {
+    selectedCoverUrl.value = import.meta.client ? localStorage.getItem('couple-space-cover-url') || '' : ''
+    return
+  }
+  const currentCover = allPhotos.value.find(photo => photo.path === selectedPath || photo.videoPosterPath === selectedPath)
+  const displayPath = currentCover?.mediaType === 'video' ? currentCover.videoPosterPath || currentCover.path : selectedPath
+  const bucket = currentCover?.source === 'memory' ? 'memory-photos' : mediaBucketForPath(displayPath)
+  const url = $supabase
+    ? await createMediaSignedUrl($supabase, displayPath, bucket, { width: 1400, height: 900, resize: 'cover', quality: 84 })
+    : currentCover?.url || ''
+  if (coverPath.value === selectedPath) selectedCoverUrl.value = url || currentCover?.url || ''
+}, { immediate: true })
 
 watch(homeHeroPhoto, value => {
   if (!import.meta.client || !value) return
@@ -79,19 +103,29 @@ function openTimelineComposer() {
 }
 
 async function chooseCover(photo: { path: string; url: string; source?: 'album' | 'memory'; mediaType?: 'image' | 'video'; videoPosterPath?: string }) {
-  selectedCoverPath.value = photo.path
-  const coverPath = photo.mediaType === 'video' ? (photo.videoPosterPath || photo.path) : photo.path
-  const bucket = photo.source === 'memory' ? 'memory-photos' : mediaBucketForPath(coverPath)
-  selectedCoverUrl.value = $supabase
-    ? await createMediaSignedUrl($supabase, coverPath, bucket, { width: 1400, height: 900, resize: 'cover', quality: 84 })
-    : photo.url
-  if ($supabase && profile.value?.coupleId && photo.path) {
-    const { error } = await $supabase.from('couples').update({ cover_path: photo.path }).eq('id', profile.value.coupleId)
-    if (error) throw error
-  } else {
-    localStorage.setItem('couple-space-cover-url', photo.url)
+  if (coverSaving.value) return
+  coverSaving.value = true
+  coverError.value = ''
+  const selectedPath = photo.mediaType === 'video' ? (photo.videoPosterPath || photo.path) : photo.path
+  try {
+    if (selectedPath) {
+      const bucket = photo.source === 'memory' ? 'memory-photos' : mediaBucketForPath(selectedPath)
+      const url = $supabase
+        ? await createMediaSignedUrl($supabase, selectedPath, bucket, { width: 1400, height: 900, resize: 'cover', quality: 84 })
+        : photo.url
+      await setCoverPath(selectedPath)
+      selectedCoverUrl.value = url || photo.url
+      localStorage.removeItem('couple-space-cover-url')
+    } else {
+      selectedCoverUrl.value = photo.url
+      localStorage.setItem('couple-space-cover-url', photo.url)
+    }
+    coverPickerVisible.value = false
+  } catch (error: any) {
+    coverError.value = error?.message || '首页封面保存失败，请稍后重试'
+  } finally {
+    coverSaving.value = false
   }
-  coverPickerVisible.value = false
 }
 
 function revealHomeVideo(event: Event) {
@@ -171,7 +205,7 @@ async function refreshHero(event: Event) {
         :aria-label="displayedHeroPhoto ? '最新的共同照片' : '等待添加共同照片'"
       >
         <img v-if="displayedHeroPhoto" :src="displayedHeroPhoto" alt="情侣空间封面" @error="refreshHero">
-        <button class="cover-button glass-panel" type="button" @click="coverPickerVisible = true">
+        <button class="cover-button glass-panel" type="button" @click="coverError = ''; coverPickerVisible = true">
           <Camera :size="15" /> 选择封面
         </button>
         <div class="photo-caption glass-panel">
@@ -288,13 +322,15 @@ async function refreshHero(event: Event) {
           <X :size="20" />
         </button>
       </header>
-      <p>从你们已经上传的照片中选择一张，双方会看到相同封面。</p>
+      <p>从你们已经上传的照片中选择一张，双方会看到相同封面。封面固定保留，之后上传新照片不会自动替换。</p>
+      <p v-if="coverError" class="cover-picker-error" role="alert">{{ coverError }}</p>
       <div v-if="allPhotos.length" class="cover-photo-grid">
         <button
           v-for="photo in allPhotos"
           :key="photo.id"
           type="button"
-          :class="{ selected: photo.path === selectedCoverPath }"
+          :disabled="coverSaving"
+          :class="{ selected: photo.path === coverPath || photo.videoPosterPath === coverPath }"
           @click="chooseCover(photo)"
         >
           <img :src="photo.url" alt="可选封面">

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { occurrence, daysUntil, type Anniversary } from '../app/composables/useAnniversaries'
-import { mediaBucketForPath } from '../app/composables/useMediaUrls'
+import { createMediaSignedUrl, mediaBucketForPath } from '../app/composables/useMediaUrls'
 import { estimateListeningPosition, sameMusicTrack, shouldApplyListeningEvent } from '../app/utils/listenTogetherState'
 
 // ─── Anniversary helpers ────────────────────────────────────────────
@@ -27,16 +27,17 @@ describe('occurrence', () => {
     expect(result.getDate()).toBe(20)
   })
 
-  it('returns this year\'s date when the recurring event has not passed yet', () => {
+  it('returns the next occurrence when the recurring event has not passed yet', () => {
     const today = new Date()
-    const futureMonth = String(today.getMonth() + 2).padStart(2, '0') // two months from now
-    const futureDay = '15'
+    const future = new Date(today.getFullYear(), today.getMonth() + 2, 15)
+    const futureMonth = String(future.getMonth() + 1).padStart(2, '0')
+    const futureDay = String(future.getDate()).padStart(2, '0')
     const event = makeAnniversary({
       eventDate: `2020-${futureMonth}-${futureDay}`,
       recurring: true,
     })
     const result = occurrence(event)
-    expect(result.getFullYear()).toBe(today.getFullYear())
+    expect(result.getFullYear()).toBe(future.getFullYear())
   })
 
   it('returns next year\'s date when the recurring event has already passed', () => {
@@ -106,6 +107,24 @@ describe('mediaBucketForPath', () => {
     expect(mediaBucketForPath('some/path', true)).toBe('memory-photos')
     expect(mediaBucketForPath('album-media/file.jpg', true)).toBe('album-media')
   })
+
+  it('can bypass a cached signed URL after a media load failure', async () => {
+    let requestCount = 0
+    const supabase = {
+      storage: {
+        from: () => ({
+          createSignedUrl: async () => ({ data: { signedUrl: `https://media.example/${++requestCount}` } }),
+        }),
+      },
+    }
+    const path = `refresh-test/${Date.now()}-${Math.random()}.jpg`
+    const first = await createMediaSignedUrl(supabase as any, path, 'memory-photos', undefined, 3600)
+    const refreshed = await createMediaSignedUrl(supabase as any, path, 'memory-photos', undefined, 3600, true)
+
+    expect(first).toBe('https://media.example/1')
+    expect(refreshed).toBe('https://media.example/2')
+    expect(requestCount).toBe(2)
+  })
 })
 
 describe('listening room state', () => {
@@ -124,4 +143,3 @@ describe('listening room state', () => {
     expect(estimateListeningPosition({ position: 12, playing: false, sentAt: 1000 }, 2500)).toBe(12)
   })
 })
-
